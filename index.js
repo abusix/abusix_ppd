@@ -6,7 +6,6 @@
 const cluster = require('cluster');
 const numCPUs = require('os').cpus().length;
 const net = require('net');
-const byline = require('byline');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -51,6 +50,13 @@ const listen_port = cfg.listen_port || 9998;
 // Delay before replacing a worker that exited, so a worker that keeps crashing
 // does not turn into a tight fork loop.
 const REFORK_DELAY_MS = 1000;
+
+// Postfix attribute names are lower case (client_address, helo_name, ...).
+// Lines with any other name are ignored.
+const ATTR_NAME = /^[a-z_]+$/;
+
+// Longest line we accept before dropping the connection
+const MAX_LINE_LENGTH = 64 * 1024;
 
 if (cluster.isMaster) {
     process.title = "abusix_ppd_reporter (master)"
@@ -104,22 +110,21 @@ const server = net.createServer((c) => {
     ca++;
     if (DEBUG) console.log(`client connected: ${c.remoteAddress}:${c.remotePort}`);
 
-    const bl = byline(c, { keepEmptyLines: true });
-
     var instance = null;
     var attrs = {};
 
-    bl.on('data', (line) => {
-        line = line.toString('ascii');
+    const handle_line = (line) => {
         if (line === '') {
-            // Ignore as we get a blank entry on disconnect
+            // Ignore an empty request
             if (!Object.keys(attrs).length) return;
             // EOD
             if (instance !== attrs['instance']) {
                 instance = attrs.instance;
                 exports.send_data(attrs);
-                attrs = {};
             }
+            // Start a new set, as Postfix may send further requests on the
+            // same connection
+            attrs = {};
             // Tell Postfix to move on
             c.write('action=DUNNO\n\n', 'ascii');
         }
@@ -128,7 +133,32 @@ const server = net.createServer((c) => {
             var pos = line.indexOf('=');
             var lhs = line.substr(0,pos);
             var rhs = line.substr(pos+1);
+            if (pos < 1 || !ATTR_NAME.test(lhs)) {
+                if (DEBUG) console.log(`ignoring attribute line with an invalid name: ${JSON.stringify(lhs)}`);
+                return;
+            }
             attrs[lhs] = rhs;
+        }
+    };
+
+    // The policy protocol ends every line with "\n" and nothing else. Don't
+    // split on other line breaks: values such as helo_name and sender come
+    // from the remote SMTP client and may contain \r, \v, \f, U+0085, U+2028
+    // or U+2029. Splitting there would let a remote sender add attributes of
+    // its choosing to the request.
+    c.setEncoding('utf8');
+    let buf = '';
+    c.on('data', (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf('\n')) !== -1) {
+            const line = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            handle_line(line);
+        }
+        if (buf.length > MAX_LINE_LENGTH) {
+            console.error(`client ${c.remoteAddress}:${c.remotePort} sent a line longer than ${MAX_LINE_LENGTH} bytes; closing the connection`);
+            c.destroy();
         }
     });
 
@@ -177,7 +207,7 @@ exports.send_data = function (attrs) {
         ((sender.indexOf('@') !== -1) ? sender.substr(sender.indexOf('@')+1) : sender),
         // Extended JSON field; not currently used
         '',
-    ];
+    ].map((field) => String(field === undefined ? '' : field).replace(/[\r\n]/g, ''));
 
     var str = data.join("\n").toString('utf-8') + "\n";
     var digest = crypto.createHash('md5').update(str + cfg.feed_key.trim()).digest('hex');

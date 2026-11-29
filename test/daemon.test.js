@@ -145,3 +145,90 @@ test('a request without sender does not crash the worker', async (t) => {
     await new Promise((r) => setTimeout(r, 300));
     assert.doesNotMatch(d.output(), /died/);
 });
+
+// Sends raw bytes and resolves with the daemon's reply once `requests`
+// replies have arrived
+function rawRequest(port, data, requests) {
+    return new Promise((resolve, reject) => {
+        const c = net.connect(port, '127.0.0.1');
+        let reply = '';
+        c.setEncoding('ascii');
+        c.on('error', reject);
+        c.on('data', (d) => {
+            reply += d;
+            if (reply.split('\n\n').length - 1 === requests) {
+                c.end();
+                resolve(reply);
+            }
+        });
+        c.write(data);
+        setTimeout(() => { c.destroy(); reject(new Error(`no reply, got: ${JSON.stringify(reply)}`)); }, 5000).unref();
+    });
+}
+
+// A feed record is 11 fields and the digest, one per line
+function assertRecord(datagram) {
+    assert.doesNotMatch(datagram, /\r/);
+    assert.strictEqual(datagram.split('\n').length, 12, `unexpected record: ${JSON.stringify(datagram)}`);
+}
+
+const REQUEST_HEAD = [
+    'request=smtpd_access_policy',
+    'protocol_state=MAIL',
+    'instance=c.1',
+    'client_address=192.0.2.3',
+    'client_name=mail.example.net',
+    'sender=user@example.org',
+].join('\n') + '\n';
+
+for (const [name, sep] of [['\\r', '\r'], ['\\v', '\v'], ['\\f', '\f'], ['U+0085', '\u0085'], ['U+2028', ' '], ['U+2029', ' ']]) {
+    test(`a ${name} in a value does not add an attribute`, async (t) => {
+        const d = await startDaemon(t);
+        const reply = await rawRequest(d.port, REQUEST_HEAD + `helo_name=x${sep}sender=evil@forged.example\n\n`, 1);
+        assert.strictEqual(reply, 'action=DUNNO\n\n');
+        assert.ok(await waitFor(() => d.datagrams.length === 1, 2000), 'expected one datagram');
+        assertRecord(d.datagrams[0]);
+        assert.strictEqual(d.datagrams[0].split('\n')[9], 'example.org');
+    });
+}
+
+// U+008A is sent as the bytes C2 8A; ASCII decoding strips the high bit of
+// 0x8A and turns it into a line break
+test('a U+008A in a value does not become a line break', async (t) => {
+    const d = await startDaemon(t);
+    const body = Buffer.concat([
+        Buffer.from(REQUEST_HEAD + 'helo_name=x'),
+        Buffer.from([0xc2, 0x8a]),
+        Buffer.from('forged\n\n'),
+    ]);
+    const reply = await rawRequest(d.port, body, 1);
+    assert.strictEqual(reply, 'action=DUNNO\n\n');
+    assert.ok(await waitFor(() => d.datagrams.length === 1, 2000), 'expected one datagram');
+    assertRecord(d.datagrams[0]);
+});
+
+test('attributes do not carry over to the next request', async (t) => {
+    const d = await startDaemon(t);
+    const reply = await rawRequest(d.port, [
+        'instance=d.1\nclient_address=192.0.2.4\nsender=a@one.example\n\n',
+        'instance=d.1\nclient_address=192.0.2.4\nsender=b@two.example\n\n',
+        'instance=d.2\nclient_address=192.0.2.5\n\n',
+    ].join(''), 3);
+    assert.strictEqual(reply, 'action=DUNNO\n\n'.repeat(3));
+    assert.ok(await waitFor(() => d.datagrams.length === 2, 2000), 'expected two datagrams');
+    const fields = d.datagrams[1].split('\n');
+    assert.strictEqual(fields[3], '192.0.2.5');
+    assert.strictEqual(fields[9], '');
+});
+
+test('a line longer than 64 KiB closes the connection', async (t) => {
+    const d = await startDaemon(t);
+    const closed = await new Promise((resolve) => {
+        const c = net.connect(d.port, '127.0.0.1');
+        c.on('error', () => {});
+        c.on('close', () => resolve(true));
+        c.write('helo_name=' + 'a'.repeat(70 * 1024));
+        setTimeout(() => { c.destroy(); resolve(false); }, 2000).unref();
+    });
+    assert.ok(closed, 'expected the daemon to close the connection');
+});
