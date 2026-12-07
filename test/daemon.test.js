@@ -166,9 +166,11 @@ function rawRequest(port, data, requests) {
     });
 }
 
-// A feed record is 11 fields and the digest, one per line
+// A feed record is 11 fields and the digest, one per line. Besides "\n" it
+// must not contain any other character that a Unicode-aware reader treats as
+// a line break (PROD-492).
 function assertRecord(datagram) {
-    assert.doesNotMatch(datagram, /\r/);
+    assert.doesNotMatch(datagram, /[\r\v\f\u0085\u2028\u2029]/, `line break in record: ${JSON.stringify(datagram)}`);
     assert.strictEqual(datagram.split('\n').length, 12, `unexpected record: ${JSON.stringify(datagram)}`);
 }
 
