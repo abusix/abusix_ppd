@@ -51,7 +51,7 @@ npm install
 npm test
 ```
 
-Run the daemon in the foreground with debug logging, which prints the loaded configuration, every connection and every datagram sent:
+Run the daemon in the foreground with debug logging, which prints the loaded configuration (with `feed_key` masked), every connection and every datagram sent:
 
 ```sh
 npm install
