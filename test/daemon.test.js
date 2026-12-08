@@ -26,7 +26,8 @@ function freePort() {
     });
 }
 
-async function startDaemon(t, extraConfig) {
+async function startDaemon(t, extraConfig, opts) {
+    const { feedKey = 'secret', debug = '' } = opts || {};
     const udp = dgram.createSocket('udp4');
     const datagrams = [];
     udp.on('message', (msg) => datagrams.push(msg.toString()));
@@ -39,13 +40,13 @@ async function startDaemon(t, extraConfig) {
     fs.writeFileSync(path.join(dir, 'config.ini'), [
         `listen_port=${port}`,
         'feed_name=test',
-        'feed_key=secret',
+        `feed_key=${feedKey}`,
         `feed_dest=127.0.0.1:${udp.address().port}`,
         ...(extraConfig || []),
     ].join('\n') + '\n');
 
     const child = spawn(process.execPath, [path.join(dir, 'index.js')], {
-        env: { ...process.env, DEBUG: '' },
+        env: { ...process.env, DEBUG: debug },
         stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
@@ -128,6 +129,23 @@ test('answers DUNNO and reports the sender domain', async (t) => {
     assert.strictEqual(fields[3], '192.0.2.1');
     assert.strictEqual(fields[4], 'mail.example.net');
     assert.strictEqual(fields[9], 'example.org');
+});
+
+test('debug logging never prints feed_key in full', async (t) => {
+    const key = 'k3y-0123456789abcdef-SECRET';
+    const d = await startDaemon(t, [], { feedKey: key, debug: '1' });
+    // Wait for every worker to come online, then send a request so the
+    // per-request debug lines are logged too
+    await policyRequest(d.port, {
+        request: 'smtpd_access_policy',
+        instance: 'e.1',
+        client_address: '192.0.2.6',
+        sender: 'user@example.org',
+    });
+    assert.ok(await waitFor(() => /data sent to:/.test(d.output()), 2000), 'expected debug output for the request');
+    assert.match(d.output(), /"feed_key": "k3y-\u2026"/);
+    assert.ok(!d.output().includes(key), 'feed_key appears in the debug output');
+    assert.ok(!d.output().includes(key.substr(4)), 'more than 4 characters of feed_key appear in the debug output');
 });
 
 test('a request without sender does not crash the worker', async (t) => {

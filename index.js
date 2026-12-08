@@ -28,9 +28,17 @@ catch (e) {
     }
 }
 
+// Shows at most the first 4 characters of a secret, so it never ends up in
+// a log in full
+function mask_secret(value) {
+    var s = String(value === undefined ? '' : value).trim();
+    if (!s) return '';
+    return (s.length > 8 ? s.substr(0, 4) : '') + '\u2026';
+}
+
 if (DEBUG) {
     console.log(`Node version ${process.version} on ${process.platform}/${process.arch}`);
-    console.log(`config: ${JSON.stringify(cfg, null, '\t')}`);
+    console.log(`config: ${JSON.stringify({ ...cfg, feed_key: mask_secret(cfg.feed_key) }, null, '\t')}`);
 }
 
 // Check configuration before we start-up
