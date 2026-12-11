@@ -185,10 +185,10 @@ function rawRequest(port, data, requests) {
 }
 
 // A feed record is 11 fields and the digest, one per line. Besides "\n" it
-// must not contain any other character that a Unicode-aware reader treats as
-// a line break (PROD-492).
+// must not contain any control character or other character that a
+// Unicode-aware reader treats as a line break (PROD-492, PROD-298).
 function assertRecord(datagram) {
-    assert.doesNotMatch(datagram, /[\r\v\f\u0085\u2028\u2029]/, `line break in record: ${JSON.stringify(datagram)}`);
+    assert.doesNotMatch(datagram, /[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]/, `control character in record: ${JSON.stringify(datagram)}`);
     assert.strictEqual(datagram.split('\n').length, 12, `unexpected record: ${JSON.stringify(datagram)}`);
 }
 
@@ -201,7 +201,7 @@ const REQUEST_HEAD = [
     'sender=user@example.org',
 ].join('\n') + '\n';
 
-for (const [name, sep] of [['\\r', '\r'], ['\\v', '\v'], ['\\f', '\f'], ['U+0085', '\u0085'], ['U+2028', ' '], ['U+2029', ' ']]) {
+for (const [name, sep] of [['\\r', '\r'], ['\\v', '\v'], ['\\f', '\f'], ['U+0085', '\u0085'], ['U+2028', ' '], ['U+2029', ' '], ['U+001C', '\x1c'], ['U+001D', '\x1d'], ['U+001E', '\x1e'], ['U+0000', '\x00'], ['U+007F', '\x7f']]) {
     test(`a ${name} in a value does not add an attribute`, async (t) => {
         const d = await startDaemon(t);
         const reply = await rawRequest(d.port, REQUEST_HEAD + `helo_name=x${sep}sender=evil@forged.example\n\n`, 1);
