@@ -215,7 +215,7 @@ exports.send_data = function (attrs) {
         ((sender.indexOf('@') !== -1) ? sender.substr(sender.indexOf('@')+1) : sender),
         // Extended JSON field; not currently used
         '',
-    ].map((field) => String(field === undefined ? '' : field).replace(/[\r\n\v\f\u0085\u2028\u2029]/g, ''));
+    ].map((field) => String(field === undefined ? '' : field).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, ''));
 
     var str = data.join("\n").toString('utf-8') + "\n";
     var digest = crypto.createHash('md5').update(str + cfg.feed_key.trim()).digest('hex');
