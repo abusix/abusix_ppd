@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const ini = require('ini');
+const { sender_domain } = require('./sender_domain');
 const DEBUG = process.env.DEBUG || false;
 
 // Load configuration
@@ -212,7 +213,7 @@ exports.send_data = function (attrs) {
         ((attrs.protocol_name !== undefined) ? ((attrs.protocol_name === 'ESMTP') ? 'Y' : 'N') : ''),
         ((attrs.encryption_keysize !== undefined) ? ((attrs.encryption_keysize > 0) ? 'Y' : 'N') : ''),
         ((attrs.sasl_method !== undefined) ? (attrs.sasl_method ? 'Y' : 'N') : ''),
-        ((sender.indexOf('@') !== -1) ? sender.substr(sender.indexOf('@')+1) : sender),
+        sender_domain(sender),
         // Extended JSON field; not currently used
         '',
     ].map((field) => String(field === undefined ? '' : field).replace(/[\r\n\v\f\u0085\u2028\u2029]/g, ''));
