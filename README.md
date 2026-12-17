@@ -6,7 +6,7 @@ A Postfix policy daemon that feeds SMTP transaction data in real time to Abusix 
 
 The daemon runs on the mail server next to Postfix, as the systemd service in `abusix_ppd.service` (user `nobody`, restarted on failure). Postfix connects to it over TCP on `listen_host`:`listen_port` (loopback by default) for each SMTP transaction, through the `check_policy_service` setting below.
 
-The master process forks one worker per CPU and replaces any worker that exits. For each transaction a worker sends one UDP datagram to every host in `feed_dest`. The datagram holds newline-separated fields: `feed_name`, a timestamp, the server port, the client address, the client's verified hostname (Postfix `client_name`), the HELO name, whether ESMTP, TLS and SASL were used, and the sender's domain. An MD5 digest of those fields plus `feed_key` is appended, so the collector can authenticate the feed.
+The master process forks one worker per CPU and replaces any worker that exits. For each transaction a worker sends one UDP datagram to every host in `feed_dest`. The datagram holds newline-separated fields: `feed_name`, a timestamp, the server port, the client address, the client's verified hostname (Postfix `client_name`), the HELO name, whether ESMTP, TLS and SASL were used, and the sender's domain (empty for the null sender or when no valid domain can be extracted from the envelope sender). An MD5 digest of those fields plus `feed_key` is appended, so the collector can authenticate the feed.
 
 ## Installation from pre-compiled nexe binaries
 

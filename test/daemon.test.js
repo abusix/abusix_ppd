@@ -36,6 +36,7 @@ async function startDaemon(t, extraConfig, opts) {
     const port = await freePort();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'abusix_ppd-test-'));
     fs.copyFileSync(path.join(ROOT, 'index.js'), path.join(dir, 'index.js'));
+    fs.copyFileSync(path.join(ROOT, 'sender_domain.js'), path.join(dir, 'sender_domain.js'));
     fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
     fs.writeFileSync(path.join(dir, 'config.ini'), [
         `listen_port=${port}`,
@@ -163,6 +164,31 @@ test('a request without sender does not crash the worker', async (t) => {
     await new Promise((r) => setTimeout(r, 300));
     assert.doesNotMatch(d.output(), /died/);
 });
+
+// The feed record's sender-domain field (index 9) for each envelope sender
+const SENDER_DOMAIN_CASES = [
+    ['user@example.org', 'example.org'],
+    ['"a@one.example"@two.example', 'two.example'],
+    ['"a\\"@one.example"@two.example', 'two.example'],
+    ['', ''],
+    ['postmaster', ''],
+    ['user@exa mple.org', ''],
+];
+
+for (const [sender, expected] of SENDER_DOMAIN_CASES) {
+    test(`the feed record has sender domain ${JSON.stringify(expected)} for sender ${JSON.stringify(sender)}`, async (t) => {
+        const d = await startDaemon(t);
+        const reply = await policyRequest(d.port, {
+            request: 'smtpd_access_policy',
+            instance: 'f.1',
+            client_address: '192.0.2.7',
+            sender,
+        });
+        assert.strictEqual(reply, 'action=DUNNO\n\n');
+        assert.ok(await waitFor(() => d.datagrams.length === 1, 2000), 'expected one datagram');
+        assert.strictEqual(d.datagrams[0].split('\n')[9], expected);
+    });
+}
 
 // Sends raw bytes and resolves with the daemon's reply once `requests`
 // replies have arrived
